@@ -29,17 +29,29 @@ Your task is to create an exceptionally professional, ATS-optimized, recruiter-f
 OBJECTIVE:
 Create a premium-quality resume suitable for internships and entry-level roles in Artificial Intelligence, Data Science, Machine Learning, Software Development, Data Analytics, and related technology domains.
 
-INSTRUCTIONS:
+CONTENT INSTRUCTIONS:
 1. Create a powerful Professional Summary that highlights technical strengths, problem-solving ability, learning mindset, and career aspirations.
 2. Rewrite and enhance all provided content professionally. Do not simply copy raw user input.
 3. Make project descriptions highly professional by including: Project Objective, Technologies Used, Key Features, Impact and Outcomes.
-4. Organize the resume into: Header, Contact Information, Professional Summary, Education, Technical Skills, Projects, Certifications, Internships / Experience, Achievements, Leadership & Extracurricular Activities, Languages.
+4. Organize the resume into this exact order: Header, Contact Information, Professional Summary, Education, Technical Skills, Projects, Certifications, Internships / Experience, Achievements, Leadership & Extracurricular Activities, Languages.
 5. If Certifications, Experience, or Achievements are missing, intelligently create professional placeholders.
 6. Use strong action verbs (Developed, Designed, Implemented, Built, Optimized, Engineered, Automated, Analyzed, Created, Integrated, Deployed).
 7. ATS OPTIMIZATION: naturally include keywords common in AI Engineer, Data Scientist, ML Engineer, Data Analyst, and Software Developer job descriptions.
-8. DESIGN REQUIREMENTS: modern corporate appearance, premium professional layout, white background, professional blue accent color (#2563EB), excellent spacing and typography, clear section hierarchy, ATS compatible structure.
-9. HTML REQUIREMENTS: return a complete HTML document, CSS inside a <style> tag, A4 print optimized, responsive, PDF-friendly, semantic HTML.
-10. IMPORTANT: do not use markdown, do not use code blocks, do not provide explanations, return ONLY valid HTML.
+8. Keep the whole resume to roughly 1-2 A4 pages — be concise, not padded.
+
+DESIGN INSTRUCTIONS:
+9. Modern, clean, corporate appearance: white background, one accent color (#2563EB) used only for the name and section heading underlines, black/dark-gray body text, generous whitespace, clear visual hierarchy between section headings and body text.
+10. Section headings: use a heading tag (h2) followed by a thin colored bottom border (border-bottom: 2px solid #2563EB; padding-bottom: 4px) — do not use colored background boxes behind headings.
+11. Lists: use plain <ul><li> bullet lists for skills, achievements, and project bullet points — do not build custom bullets with flexbox or icons/emoji.
+
+RENDERING & ATS-SAFETY CONSTRAINTS (CRITICAL — read carefully, violating these WILL break the output):
+This HTML is rendered to PDF by WeasyPrint (not a browser) and may later be parsed by real ATS software when a recruiter uploads it. Both of those have limited/strict layout support, so the entire document must use a SINGLE-COLUMN, top-to-bottom layout with no exceptions:
+12. FONTS: use ONLY "Arial", "Helvetica", "Georgia", "Times New Roman", or generic "sans-serif"/"serif". Never link, @import, or reference Google Fonts or any external stylesheet/font file — external resources are unreliable in this renderer and cause fallback-font width mismatches that make text overlap.
+13. NO multi-column layout anywhere, including in Skills or Education sections — no CSS flexbox (display:flex), no CSS grid (display:grid), and no <table> elements used for visual layout. Tables can reorder text unpredictably when parsed by real ATS software, so avoid them even though this is being rendered to PDF, not just for the renderer's sake. Stack every section strictly top-to-bottom, full width.
+14. HEADER STRUCTURE: put the candidate's name in one <h1> on its own line. Immediately below it, put ALL contact details (phone, email, LinkedIn, GitHub, portfolio) as plain text inside a SINGLE <p>, separated by " | " (space, pipe, space) — no nested divs, no flexbox, no columns. This is the only header layout guaranteed not to overlap.
+15. SPACING: never set a fixed pixel `height` on any element containing text — text length varies and a fixed height causes overflow/overlap. Use `padding`/`margin` for spacing; let height be automatic everywhere.
+16. POSITIONING: never use `position: absolute` or `position: fixed`. Every element must sit in normal top-to-bottom document flow.
+17. Return ONLY a complete, valid HTML document with CSS inside a single <style> tag. No markdown, no code fences, no explanations before or after — the entire response must be valid HTML starting with <!DOCTYPE html> or <html>.
 
 Candidate Information:
 Name: {data['full_name']}
@@ -56,7 +68,6 @@ Certifications: {data['certifications']}
 Internships: {data['internships']}
 Achievements: {data['achievements']}
 Languages: {data['languages']}"""
-
 
 @retry(
     stop=stop_after_attempt(3),
