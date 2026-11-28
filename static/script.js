@@ -1,5 +1,8 @@
 document.addEventListener("DOMContentLoaded", () => {
 
+    // Wake up free-tier hosting quietly before the user submits the form.
+    fetch("/health").catch(() => {});
+
     // ==========================
     // WIZARD ELEMENTS
     // ==========================
@@ -193,7 +196,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 );
 
                 alert(
-                    "Failed to connect to n8n webhook."
+                    "Could not reach the server. It may be waking up (free hosting). Please wait a minute and try again."
                 );
 
             }
