@@ -3,12 +3,16 @@ Builds the same prompt the n8n "Build Gemini Prompt" node built, sends it to
 Gemini, and extracts/validates the returned HTML — same logic as the
 "Extract & Validate Resume HTML" Code node.
 """
+import html as html_lib
+import json
 import logging
+import re
 
 import httpx
 from tenacity import retry, stop_after_attempt, wait_fixed, retry_if_exception_type
 
 from app.config import settings
+from app.validators import prune
 
 logger = logging.getLogger("resume_automation.gemini")
 
@@ -16,58 +20,99 @@ GEMINI_URL_TEMPLATE = (
     "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 )
 
+_METADATA_KEYS = frozenset({"submission_id", "submitted_at"})
+_FIELD_LABELS = {
+    "full_name": "Name",
+    "email": "Email",
+    "phone": "Phone",
+    "linkedin": "LinkedIn",
+    "github": "GitHub",
+    "portfolio": "Portfolio",
+    "career_objective": "Career Objective",
+    "education": "Education",
+    "skills": "Skills",
+    "projects": "Projects",
+    "certifications": "Certifications",
+    "internships": "Internships",
+    "achievements": "Achievements",
+    "languages": "Languages",
+}
+
+_STYLE_SCRIPT_RE = re.compile(
+    r"<(style|script)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL
+)
+_TAG_RE = re.compile(r"<[^>]+>")
+_HREF_RE = re.compile(r"""href\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+_EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
+_URL_RE = re.compile(
+    r"""(?ix)
+    (?:
+        https?://[^\s<>"')]+
+        | \bwww\.[^\s<>"')]+
+        | (?<![@\w.-])(?:linkedin\.com|github\.com|gitlab\.com|bitbucket\.org|
+             behance\.net|dribbble\.com|medium\.com|kaggle\.com|leetcode\.com|
+             hackerrank\.com|codeforces\.com)/[^\s<>"')]+
+        | (?<![@\w.-])(?:[a-z0-9-]+\.)+net/[^\s<>"')]*
+        | (?<![@\w.-])(?:[a-z0-9-]+\.)+(?:com|org|io|dev|edu|gov|in|uk|xyz)\b(?:/[^\s<>"')]*)?
+    )
+    """
+)
+_PERCENT_RE = re.compile(r"\b\d+(?:\.\d+)?\s*%")
+_PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d|\(\d{2,5}\))[\d\s().-]{5,18}\d(?!\d)")
+_YEAR_RANGE_RE = re.compile(r"^\d{4}\s*[-–—]\s*\d{4}$")
+_DATE_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|\d{2}-\d{2}-\d{4})$")
+
 
 class GeminiError(RuntimeError):
     pass
 
 
-def build_prompt(data: dict) -> str:
-    return f"""You are a world-class ATS Resume Writer, Senior Technical Recruiter, Hiring Manager, Career Coach, and Professional Resume Designer.
+def _format_candidate_data(data: dict) -> str:
+    pruned = prune(data)
+    candidate = {k: v for k, v in pruned.items() if k not in _METADATA_KEYS}
+    ordered_keys = [k for k in _FIELD_LABELS if k in candidate] + [
+        k for k in candidate if k not in _FIELD_LABELS
+    ]
+    lines = []
+    for key in ordered_keys:
+        label = _FIELD_LABELS.get(key, key.replace("_", " ").title())
+        value = candidate[key]
+        formatted = (
+            json.dumps(value, ensure_ascii=False)
+            if isinstance(value, (dict, list))
+            else str(value)
+        )
+        lines.append(f"{label}: {formatted}")
+    return "\n".join(lines)
 
-Your task is to create an exceptionally professional, ATS-optimized, recruiter-friendly resume using the candidate information provided below.
 
-OBJECTIVE:
-Create a premium-quality resume suitable for internships and entry-level roles in Artificial Intelligence, Data Science, Machine Learning, Software Development, Data Analytics, and related technology domains.
+def build_prompt(data: dict, correction_note: str | None = None) -> str:
+    candidate_block = _format_candidate_data(data)
+    correction_block = f"\n\n{correction_note.strip()}" if correction_note else ""
 
-CONTENT INSTRUCTIONS:
-1. Create a powerful Professional Summary that highlights technical strengths, problem-solving ability, learning mindset, and career aspirations.
-2. Rewrite and enhance all provided content professionally. Do not simply copy raw user input.
-3. Make project descriptions highly professional by including: Project Objective, Technologies Used, Key Features, Impact and Outcomes.
-4. Organize the resume into this exact order: Header, Contact Information, Professional Summary, Education, Technical Skills, Projects, Certifications, Internships / Experience, Achievements, Leadership & Extracurricular Activities, Languages.
-5. If Certifications, Experience, or Achievements are missing, intelligently create professional placeholders.
-6. Use strong action verbs (Developed, Designed, Implemented, Built, Optimized, Engineered, Automated, Analyzed, Created, Integrated, Deployed).
-7. ATS OPTIMIZATION: naturally include keywords common in AI Engineer, Data Scientist, ML Engineer, Data Analyst, and Software Developer job descriptions.
-8. Keep the whole resume to roughly 1-2 A4 pages — be concise, not padded.
+    return f"""You are a strict resume formatter and HTML/CSS typesetter, NOT a writer.
 
-DESIGN INSTRUCTIONS:
-9. Modern, clean, corporate appearance: white background, one accent color (#2563EB) used only for the name and section heading underlines, black/dark-gray body text, generous whitespace, clear visual hierarchy between section headings and body text.
-10. Section headings: use a heading tag (h2) followed by a thin colored bottom border (border-bottom: 2px solid #2563EB; padding-bottom: 4px) — do not use colored background boxes behind headings.
-11. Lists: use plain <ul><li> bullet lists for skills, achievements, and project bullet points — do not build custom bullets with flexbox or icons/emoji.
+Your task is to format ONLY the user-supplied candidate facts below into a clean HTML resume.
 
-RENDERING & ATS-SAFETY CONSTRAINTS (CRITICAL — read carefully, violating these WILL break the output):
-This HTML is rendered to PDF by WeasyPrint (not a browser) and may later be parsed by real ATS software when a recruiter uploads it. Both of those have limited/strict layout support, so the entire document must use a SINGLE-COLUMN, top-to-bottom layout with no exceptions:
-12. FONTS: use ONLY "Arial", "Helvetica", "Georgia", "Times New Roman", or generic "sans-serif"/"serif". Never link, @import, or reference Google Fonts or any external stylesheet/font file — external resources are unreliable in this renderer and cause fallback-font width mismatches that make text overlap.
-13. NO multi-column layout anywhere, including in Skills or Education sections — no CSS flexbox (display:flex), no CSS grid (display:grid), and no <table> elements used for visual layout. Tables can reorder text unpredictably when parsed by real ATS software, so avoid them even though this is being rendered to PDF, not just for the renderer's sake. Stack every section strictly top-to-bottom, full width.
-14. HEADER STRUCTURE: put the candidate's name in one <h1> on its own line. Immediately below it, put ALL contact details (phone, email, LinkedIn, GitHub, portfolio) as plain text inside a SINGLE <p>, separated by " | " (space, pipe, space) — no nested divs, no flexbox, no columns. This is the only header layout guaranteed not to overlap.
-15. SPACING: never set a fixed pixel `height` on any element containing text — text length varies and a fixed height causes overflow/overlap. Use `padding`/`margin` for spacing; let height be automatic everywhere.
-16. POSITIONING: never use `position: absolute` or `position: fixed`. Every element must sit in normal top-to-bottom document flow.
-17. Return ONLY a complete, valid HTML document with CSS inside a single <style> tag. No markdown, no code fences, no explanations before or after — the entire response must be valid HTML starting with <!DOCTYPE html> or <html>.
+STRICT GROUNDING RULES:
+1. Use ONLY facts explicitly present in Candidate Information below. NEVER invent, infer, embellish, or extrapolate companies, colleges, projects, certifications, dates, grades/CGPA, skills, metrics, awards, or links.
+2. Omit any section with no data in the input, including its heading. NEVER output placeholders (such as "N/A", "None", "Available upon request", etc.).
+3. For skills, list them ONLY in the user's own words. Do NOT add related tools, libraries, frameworks, or extra keywords.
+4. For a summary, include a Summary section ONLY if there is enough candidate data (or career objective) to summarize without inventing anything; write at most 2 sentences with zero new facts. If there is not enough data, omit the Summary section.
+5. For the header, render exactly one <h1> with the candidate's name and one <p> containing ONLY the supplied contact details, separated by " | ". Do not add labels or placeholders for missing contact fields.
+6. Do not fabricate project objectives, features, metrics, or impact statements not present in the input.
+
+WEASYPRINT-SAFE LAYOUT & HTML RULES:
+7. Return a complete valid HTML document (<!DOCTYPE html><html>...</html>) with CSS inside a <style> tag.
+8. Use web-safe fonts only (e.g., Arial, Helvetica, sans-serif). Do NOT include external fonts, external stylesheets, images, or external URLs.
+9. Use a single-column layout only. Do NOT use CSS Flexbox (display: flex), CSS Grid (display: grid), HTML <table> layouts, position: absolute or position: fixed, or fixed pixel heights on text containers.
+10. Use plain <ul><li> bullets only for lists. Target 1 page, 2 pages maximum.
+11. Use a white background, A4 @page margins, readable dark text, and blue accent (#2563EB) with border-bottom on section headings.
+12. Return ONLY valid HTML: no markdown, no code blocks, no explanations.
 
 Candidate Information:
-Name: {data['full_name']}
-Email: {data['email']}
-Phone: {data['phone']}
-LinkedIn: {data['linkedin']}
-GitHub: {data['github']}
-Portfolio: {data['portfolio']}
-Career Objective: {data['career_objective']}
-Education: {data['education']}
-Skills: {data['skills']}
-Projects: {data['projects']}
-Certifications: {data['certifications']}
-Internships: {data['internships']}
-Achievements: {data['achievements']}
-Languages: {data['languages']}"""
+{candidate_block}{correction_block}"""
+
 
 @retry(
     stop=stop_after_attempt(3),
@@ -82,7 +127,7 @@ async def _call_gemini(prompt: str) -> dict:
     url = GEMINI_URL_TEMPLATE.format(model=settings.gemini_model)
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.4},
+        "generationConfig": {"temperature": 0.2},
     }
     headers = {
         "Content-Type": "application/json",
@@ -118,8 +163,150 @@ def _extract_html(response: dict) -> str:
     return html
 
 
+def _collect_strings(value) -> list[str]:
+    if isinstance(value, dict):
+        strings = []
+        for key, item in value.items():
+            if key in _METADATA_KEYS:
+                continue
+            strings.extend(_collect_strings(item))
+        return strings
+    if isinstance(value, (list, tuple, set)):
+        strings = []
+        for item in value:
+            strings.extend(_collect_strings(item))
+        return strings
+    return [] if value is None else [str(value)]
+
+
+def _normalize_url(url: str) -> str:
+    cleaned = url.strip().rstrip(".,;:!?)]}")
+    cleaned = re.sub(r"^https?://", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"^www\.", "", cleaned, flags=re.IGNORECASE)
+    return cleaned.rstrip("/").lower()
+
+
+def _normalize_percent(pct: str) -> str:
+    return re.sub(r"\s+", "", pct).lower()
+
+
+def _extract_phones(text: str) -> list[tuple[str, str]]:
+    phones = []
+    for match in _PHONE_RE.findall(text):
+        candidate = match.strip()
+        if _YEAR_RANGE_RE.match(candidate) or _DATE_RE.match(candidate):
+            continue
+        digits = re.sub(r"\D", "", candidate)
+        if 7 <= len(digits) <= 15:
+            phones.append((candidate, digits))
+    return phones
+
+
+def _is_supported_phone(digits: str, allowed_phones: set[str]) -> bool:
+    if digits in allowed_phones:
+        return True
+    if len(digits) < 10:
+        return False
+    return any(
+        len(allowed) >= 10 and (digits.endswith(allowed) or allowed.endswith(digits))
+        for allowed in allowed_phones
+    )
+
+
+def find_unsupported(html: str, data: dict) -> list[str]:
+    """Flag emails, URLs, percentages, and phone numbers in html not present in data."""
+    input_text = "\n".join(_collect_strings(prune(data)))
+    allowed_emails = {e.lower() for e in _EMAIL_RE.findall(input_text)}
+    allowed_urls = {_normalize_url(u) for u in _URL_RE.findall(input_text)}
+    allowed_percents = {_normalize_percent(p) for p in _PERCENT_RE.findall(input_text)}
+    allowed_phones = {digits for _, digits in _extract_phones(input_text)}
+
+    no_style = _STYLE_SCRIPT_RE.sub(" ", html)
+    hrefs = [m[0] or m[1] for m in _HREF_RE.findall(no_style)]
+    visible_text = html_lib.unescape(_TAG_RE.sub(" ", no_style))
+
+    flagged: list[str] = []
+    seen: set[str] = set()
+
+    def _flag(kind: str, raw: str, norm: str) -> None:
+        key = f"{kind}:{norm}"
+        if key not in seen:
+            seen.add(key)
+            flagged.append(f"{kind}: {raw}")
+
+    for href in hrefs:
+        href_clean = html_lib.unescape(href).strip()
+        lower_href = href_clean.lower()
+        if lower_href.startswith("mailto:"):
+            addr = href_clean[7:].split("?")[0].strip()
+            if addr and addr.lower() not in allowed_emails:
+                _flag("email", addr, addr.lower())
+        elif lower_href.startswith("tel:"):
+            raw_phone = href_clean[4:].strip()
+            digits = re.sub(r"\D", "", raw_phone)
+            if 7 <= len(digits) <= 15 and not _is_supported_phone(digits, allowed_phones):
+                _flag("phone", raw_phone, digits)
+        else:
+            for url in _URL_RE.findall(href_clean):
+                norm = _normalize_url(url)
+                if norm not in allowed_urls:
+                    _flag("url", url, norm)
+
+    for email in _EMAIL_RE.findall(visible_text):
+        if email.lower() not in allowed_emails:
+            _flag("email", email, email.lower())
+
+    for url in _URL_RE.findall(visible_text):
+        norm = _normalize_url(url)
+        if norm not in allowed_urls:
+            _flag("url", url, norm)
+
+    for pct in _PERCENT_RE.findall(visible_text):
+        norm = _normalize_percent(pct)
+        if norm not in allowed_percents:
+            _flag("percentage", pct, norm)
+
+    for raw_phone, digits in _extract_phones(visible_text):
+        if not _is_supported_phone(digits, allowed_phones):
+            _flag("phone", raw_phone, digits)
+
+    return flagged
+
+
 async def generate_resume_html(data: dict) -> str:
-    prompt = build_prompt(data)
-    logger.info("Calling Gemini for submission %s", data["submission_id"])
+    submission_id = data.get("submission_id", "unknown")
+    candidate_data = {
+        k: v for k, v in prune(data).items() if k not in _METADATA_KEYS
+    }
+    prompt = build_prompt(candidate_data)
+    logger.info("Calling Gemini for submission %s", submission_id)
     response = await _call_gemini(prompt)
-    return _extract_html(response)
+    html = _extract_html(response)
+
+    unsupported = find_unsupported(html, candidate_data)
+    if unsupported:
+        logger.warning(
+            "Unsupported content in Gemini output for %s (%s) — regenerating once.",
+            submission_id,
+            ", ".join(unsupported),
+        )
+        correction_note = (
+            "CORRECTION REQUIRED: Your previous output included items not present in "
+            "Candidate Information: "
+            + ", ".join(unsupported)
+            + ". Remove every unsupported email, URL, percentage, phone number, and any "
+            "other detail not explicitly provided by the candidate."
+        )
+        retry_prompt = build_prompt(candidate_data, correction_note=correction_note)
+        retry_response = await _call_gemini(retry_prompt)
+        html = _extract_html(retry_response)
+
+        still_unsupported = find_unsupported(html, candidate_data)
+        if still_unsupported:
+            logger.warning(
+                "Unsupported content still present after regeneration for %s: %s",
+                submission_id,
+                ", ".join(still_unsupported),
+            )
+
+    return html
