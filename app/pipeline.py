@@ -56,3 +56,4 @@ async def process_submission(data: dict) -> None:
             logger.error("%s step failed for %s: %s", label, submission_id, result)
 
     logger.info("Submission %s completed.", submission_id)
+    
