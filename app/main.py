@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.pipeline import process_submission
+from app.sheets_client import check_sheet_health
 from app.validators import ValidationError, validate_and_normalize
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -24,6 +25,11 @@ app.add_middleware(
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/health/deep")
+async def deep_health():
+    return await check_sheet_health()
 
 
 @app.post("/webhook/RESUME_BUILDER")

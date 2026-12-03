@@ -78,10 +78,13 @@ resume-automation/
 │   ├── telegram_client.py  # admin notification
 │   ├── pipeline.py         # orchestrates the full submission flow
 │   └── config.py           # centralized environment config
+├── scripts/
+│   └── init_sheet.py       # creates and formats the Google Sheets tabs
 ├── static/
 │   ├── index.html
 │   ├── style.css
 │   └── script.js
+├── tests/
 ├── requirements.txt
 ├── Dockerfile
 ├── docker-compose.yml
@@ -108,7 +111,6 @@ Fill in `.env` with your own credentials (all variables defined in
 | `GEMINI_MODEL` | Optional Gemini model name (defaults to `gemini-2.5-flash`) |
 | `GOOGLE_SERVICE_ACCOUNT_FILE` | Path to Google Cloud Service Account JSON key |
 | `GOOGLE_SHEET_ID` | Your target Sheet's URL ID |
-| `GOOGLE_SHEET_NAME` | Target tab name (defaults to `Sheet1`) |
 | `GMAIL_ADDRESS` | Verified sender email address for Brevo |
 | `BREVO_API_KEY` | Brevo API key for HTTPS email delivery |
 | `TELEGRAM_BOT_TOKEN` | `@BotFather` on Telegram |
@@ -118,7 +120,20 @@ Place your downloaded service account key as `service-account.json` in
 the project root, and share your target Google Sheet with that
 account's `client_email` (Editor access).
 
-### 2. Run locally
+### 2. Initialize Google Sheets
+
+After configuring `GOOGLE_SERVICE_ACCOUNT_FILE` and `GOOGLE_SHEET_ID`, run
+this once from the project root to create and format the `Submissions` and
+`Events` tabs:
+
+```bash
+python -m scripts.init_sheet
+```
+
+The script creates missing tabs, writes the required headers, bolds and
+freezes the header rows, and does not display service-account credentials.
+
+### 3. Run locally
 
 ```bash
 pip install -r requirements.txt
@@ -131,7 +146,10 @@ installed in the `Dockerfile` if running via Docker).
 Visit `http://localhost:8000` — the form and API are served from the
 same origin.
 
-### 3. Run with Docker Compose
+`GET /health/deep` checks Google Sheets connectivity and reports any missing
+expected headers for both tabs.
+
+### 4. Run with Docker Compose
 
 ```bash
 docker compose up --build

@@ -60,6 +60,7 @@ def validate_and_normalize(body: dict) -> dict:
         raise ValidationError("Invalid email address format.")
 
     return {
+        "mode": _clean(body.get("mode")),
         "full_name": _clean(body.get("full_name")),
         "email": email,
         "phone": _clean(body.get("phone")),

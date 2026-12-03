@@ -30,7 +30,6 @@ class Settings:
 
     google_service_account_file: str = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE", "")
     google_sheet_id: str = os.getenv("GOOGLE_SHEET_ID", "")
-    google_sheet_name: str = os.getenv("GOOGLE_SHEET_NAME", "Sheet1")
 
     gmail_address: str = os.getenv("GMAIL_ADDRESS", "")
     brevo_api_key: str = os.getenv("BREVO_API_KEY", "")
