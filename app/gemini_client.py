@@ -120,11 +120,11 @@ Candidate Information:
     retry=retry_if_exception_type((httpx.HTTPError, GeminiError)),
     reraise=True,
 )
-async def _call_gemini(prompt: str) -> dict:
+async def _call_gemini(prompt: str, model: str | None = None) -> dict:
     if not settings.gemini_api_key:
         raise GeminiError("GEMINI_API_KEY is not set.")
 
-    url = GEMINI_URL_TEMPLATE.format(model=settings.gemini_model)
+    url = GEMINI_URL_TEMPLATE.format(model=model or settings.gemini_model)
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.2},
@@ -161,6 +161,33 @@ def _extract_html(response: dict) -> str:
         raise GeminiError("Gemini response did not contain a valid HTML document.")
 
     return html
+
+
+def _visible_text_length(html: str) -> int:
+    without_code = _STYLE_SCRIPT_RE.sub("", html)
+    visible_text = _TAG_RE.sub("", without_code)
+    return len(html_lib.unescape(visible_text).strip())
+
+
+def _log_html_output(submission_id: str, model: str, html: str) -> None:
+    logger.info(
+        "Gemini HTML output for %s (model=%s): length=%d, first 600 characters=%r, "
+        "last 300 characters=%r",
+        submission_id,
+        model,
+        len(html),
+        html[:600],
+        html[-300:],
+    )
+
+
+def _configured_models() -> list[str]:
+    models = [
+        model.strip()
+        for model in settings.gemini_model.split(",")
+        if model.strip()
+    ]
+    return models or [settings.gemini_model]
 
 
 def _collect_strings(value) -> list[str]:
@@ -279,9 +306,30 @@ async def generate_resume_html(data: dict) -> str:
         k: v for k, v in prune(data).items() if k not in _METADATA_KEYS
     }
     prompt = build_prompt(candidate_data)
-    logger.info("Calling Gemini for submission %s", submission_id)
-    response = await _call_gemini(prompt)
+    models = _configured_models()
+    model = models[0]
+    logger.info(
+        "Calling Gemini for submission %s using model %s", submission_id, model
+    )
+    response = await _call_gemini(prompt, model=model)
     html = _extract_html(response)
+    _log_html_output(submission_id, model, html)
+
+    if _visible_text_length(html) < 80:
+        retry_model = models[1] if len(models) > 1 else model
+        logger.warning(
+            "Gemini returned blank output for %s using %s; retrying once with %s.",
+            submission_id,
+            model,
+            retry_model,
+        )
+        response = await _call_gemini(prompt, model=retry_model)
+        html = _extract_html(response)
+        _log_html_output(submission_id, retry_model, html)
+        if _visible_text_length(html) < 80:
+            raise GeminiError(
+                f"Gemini returned fewer than 80 visible text characters for {submission_id}."
+            )
 
     unsupported = find_unsupported(html, candidate_data)
     if unsupported:
