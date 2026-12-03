@@ -16,17 +16,24 @@ class TelegramError(RuntimeError):
     pass
 
 
-async def notify_admin(data: dict) -> None:
+async def notify_admin(data: dict, message: str | None = None) -> None:
     if not settings.telegram_bot_token or not settings.telegram_chat_id:
         logger.warning("Telegram not configured — skipping admin notification.")
         return
 
-    text = (
-        "\U0001F4C4 New resume generated\n"
-        f"Name: {data['full_name']}\n"
-        f"Email: {data['email']}\n"
-        f"Submission ID: {data['submission_id']}"
-    )
+    if message:
+        text = (
+            "\u26a0\ufe0f Resume generation alert\n"
+            f"{message}\n"
+            f"Submission ID: {data['submission_id']}"
+        )
+    else:
+        text = (
+            "\U0001F4C4 New resume generated\n"
+            f"Name: {data['full_name']}\n"
+            f"Email: {data['email']}\n"
+            f"Submission ID: {data['submission_id']}"
+        )
     url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
 
     async with httpx.AsyncClient(timeout=10.0) as client:

@@ -166,7 +166,7 @@ def _extract_html(response: dict) -> str:
 def _visible_text_length(html: str) -> int:
     without_code = _STYLE_SCRIPT_RE.sub("", html)
     visible_text = _TAG_RE.sub("", without_code)
-    return len(html_lib.unescape(visible_text).strip())
+    return len("".join(html_lib.unescape(visible_text).split()))
 
 
 def _log_html_output(submission_id: str, model: str, html: str) -> None:
@@ -187,7 +187,7 @@ def _configured_models() -> list[str]:
         for model in settings.gemini_model.split(",")
         if model.strip()
     ]
-    return models or [settings.gemini_model]
+    return models or ["gemini-2.5-flash"]
 
 
 def _collect_strings(value) -> list[str]:
@@ -325,6 +325,7 @@ async def generate_resume_html(data: dict) -> str:
         )
         response = await _call_gemini(prompt, model=retry_model)
         html = _extract_html(response)
+        model = retry_model
         _log_html_output(submission_id, retry_model, html)
         if _visible_text_length(html) < 80:
             raise GeminiError(
@@ -346,8 +347,17 @@ async def generate_resume_html(data: dict) -> str:
             "other detail not explicitly provided by the candidate."
         )
         retry_prompt = build_prompt(candidate_data, correction_note=correction_note)
-        retry_response = await _call_gemini(retry_prompt)
+        retry_response = await _call_gemini(retry_prompt, model=model)
         html = _extract_html(retry_response)
+        _log_html_output(submission_id, model, html)
+        if _visible_text_length(html) < 80:
+            logger.warning(
+                "Gemini returned blank output after the correction attempt for %s.",
+                submission_id,
+            )
+            raise GeminiError(
+                f"Gemini returned fewer than 80 visible text characters for {submission_id}."
+            )
 
         still_unsupported = find_unsupported(html, candidate_data)
         if still_unsupported:

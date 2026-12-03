@@ -43,7 +43,8 @@ silently breaking the rest of the pipeline.
   waiting on Gemini/PDF/email; the webhook responds immediately and the
   rest runs in the background
 - **In-process PDF generation** — via WeasyPrint in a short-lived subprocess,
-  with no external PDF service required
+  with no external PDF service required; extracted PDF text is checked before
+  delivery to prevent blank resumes from being emailed
 - **Submission logging** — every entry recorded to Google Sheets for
   tracking and auditing
 - **Dual notification** — candidate gets the resume via Brevo's HTTPS API,
@@ -108,7 +109,7 @@ Fill in `.env` with your own credentials (all variables defined in
 | Variable | Description / Source |
 |---|---|
 | `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com) |
-| `GEMINI_MODEL` | Optional Gemini model name (defaults to `gemini-2.5-flash`) |
+| `GEMINI_MODEL` | Optional Gemini model name, or comma-separated fallback models (defaults to `gemini-2.5-flash`) |
 | `GOOGLE_SERVICE_ACCOUNT_FILE` | Path to Google Cloud Service Account JSON key |
 | `GOOGLE_SHEET_ID` | Your target Sheet's URL ID |
 | `GMAIL_ADDRESS` | Verified sender email address for Brevo |

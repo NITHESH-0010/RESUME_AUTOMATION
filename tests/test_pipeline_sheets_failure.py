@@ -27,6 +27,7 @@ def test_sheets_failures_do_not_stop_pdf_generation(monkeypatch):
     monkeypatch.setattr(pipeline, "update_submission", fail)
     monkeypatch.setattr(pipeline, "generate_resume_html", generate_html)
     monkeypatch.setattr(pipeline, "html_to_pdf", record_pdf)
+    monkeypatch.setattr(pipeline, "_extract_pdf_text", lambda _: "x" * 50)
     monkeypatch.setattr(pipeline, "send_resume_email", succeed)
     monkeypatch.setattr(pipeline, "notify_admin", succeed)
 
@@ -41,3 +42,49 @@ def test_sheets_failures_do_not_stop_pdf_generation(monkeypatch):
     )
 
     assert pdf_calls == ["<html>candidate resume</html>"]
+
+
+def test_blank_pdf_is_not_emailed_and_admin_is_notified(monkeypatch, caplog):
+    emails = []
+    alerts = []
+
+    async def succeed(*args, **kwargs):
+        return None
+
+    async def send_email(*args, **kwargs):
+        emails.append(args)
+
+    async def notify(data, message=None):
+        alerts.append(message)
+
+    monkeypatch.setattr(pipeline, "append_submission", succeed)
+    monkeypatch.setattr(pipeline, "append_event", succeed)
+    monkeypatch.setattr(pipeline, "update_submission", succeed)
+    monkeypatch.setattr(
+        pipeline, "generate_resume_html", lambda data: _async_value("<html></html>")
+    )
+    monkeypatch.setattr(
+        pipeline, "html_to_pdf", lambda html: _async_value(b"blank pdf")
+    )
+    monkeypatch.setattr(pipeline, "_extract_pdf_text", lambda _: "short text")
+    monkeypatch.setattr(pipeline, "send_resume_email", send_email)
+    monkeypatch.setattr(pipeline, "notify_admin", notify)
+
+    asyncio.run(
+        pipeline.process_submission(
+            {
+                "submission_id": "id-blank",
+                "full_name": "Ada Candidate",
+                "email": "ada@example.com",
+            }
+        )
+    )
+
+    assert emails == []
+    assert len(alerts) == 1
+    assert "fewer than 50 text characters" in alerts[0]
+    assert "will not be emailed" in caplog.text
+
+
+async def _async_value(value):
+    return value

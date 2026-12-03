@@ -3,6 +3,9 @@ Runs the resume pipeline after the webhook has responded to the caller.
 """
 import asyncio
 import logging
+from io import BytesIO
+
+from pypdf import PdfReader
 
 from app.config import settings
 from app.email_client import send_resume_email
@@ -12,6 +15,11 @@ from app.sheets_client import append_event, append_submission, update_submission
 from app.telegram_client import notify_admin
 
 logger = logging.getLogger("resume_automation.pipeline")
+
+
+def _extract_pdf_text(pdf_bytes: bytes) -> str:
+    reader = PdfReader(BytesIO(pdf_bytes))
+    return "\n".join(page.extract_text() or "" for page in reader.pages).strip()
 
 
 async def _record_event(
@@ -50,6 +58,16 @@ async def _fail_step(
     await _update_status(row_number, status="failed", failed_step=step)
 
 
+async def _notify_pdf_failure(data: dict, message: str) -> None:
+    try:
+        await notify_admin(data, message=message)
+    except Exception:
+        logger.exception(
+            "Could not send PDF failure alert for %s.",
+            data["submission_id"],
+        )
+
+
 async def process_submission(data: dict) -> None:
     submission_id = data["submission_id"]
 
@@ -77,9 +95,37 @@ async def process_submission(data: dict) -> None:
 
     try:
         pdf_bytes = await html_to_pdf(html)
+        pdf_text = await asyncio.to_thread(_extract_pdf_text, pdf_bytes)
     except Exception:
-        logger.exception("PDF conversion failed for %s.", submission_id)
-        await _fail_step(row_number, submission_id, "pdf", "PDF generation failed")
+        logger.exception(
+            "PDF rendering or text extraction failed for %s.", submission_id
+        )
+        await _fail_step(
+            row_number, submission_id, "pdf", "PDF rendering or validation failed"
+        )
+        await _notify_pdf_failure(
+            data, "The generated PDF could not be validated and was not emailed."
+        )
+        return
+
+    visible_text_length = len("".join(pdf_text.split()))
+    if visible_text_length < 50:
+        logger.warning(
+            "Generated PDF for %s contains only %d visible text characters; "
+            "it will not be emailed.",
+            submission_id,
+            visible_text_length,
+        )
+        await _fail_step(
+            row_number,
+            submission_id,
+            "pdf",
+            "PDF contains fewer than 50 text characters",
+        )
+        await _notify_pdf_failure(
+            data,
+            "The generated PDF contained fewer than 50 text characters and was not emailed.",
+        )
         return
     await _record_event(submission_id, "pdf", "ok", "PDF generated")
 
