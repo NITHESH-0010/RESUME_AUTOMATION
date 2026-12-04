@@ -14,6 +14,7 @@ from app.validators import prune
 
 ABBREVIATIONS = {
     "dsa": "Data Structures and Algorithms",
+    "ds": "Data Science",
     "ml": "Machine Learning",
     "ai": "Artificial Intelligence",
     "dl": "Deep Learning",
@@ -21,6 +22,9 @@ ABBREVIATIONS = {
     "oop": "Object-Oriented Programming",
     "dbms": "Database Management Systems",
     "api": "Application Programming Interface",
+    "btech": "Bachelor of Technology",
+    "mtech": "Master of Technology",
+    "cse": "Computer Science and Engineering",
 }
 
 _CONTENT_FIELDS = (

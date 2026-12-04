@@ -20,6 +20,13 @@ SAFE_WORDS = frozenset(
         "in",
         "integrated",
         "on",
+        "seeking",
+        "aiming",
+        "looking",
+        "interested",
+        "pursuing",
+        "studying",
+        "learning",
         "the",
         "to",
         "using",
@@ -29,7 +36,12 @@ SAFE_WORDS = frozenset(
 )
 
 _NUMBER_PATTERN = re.compile(r"\d+(?:[.,]\d+)?")
-_WORD_PATTERN = re.compile(r"[^\W_]+(?:[-'][^\W_]+)*", re.UNICODE)
+_TOKEN_PATTERN = re.compile(
+    r"[^\W\d_]+(?:\.[^\W\d_]+)*|\d+",
+    re.UNICODE,
+)
+_YEAR_RANGE_PATTERN = re.compile(r"\d{4}\s*[-–—]\s*\d{4}")
+_DECIMAL_PATTERN = re.compile(r"\d+[.,]\d+")
 _SECTION_FIELDS = (
     "career_objective",
     "education",
@@ -87,37 +99,67 @@ def _section_text(value) -> str:
     return "\n".join(_strings(value))
 
 
+def _tokens(text: str) -> list[str]:
+    return _TOKEN_PATTERN.findall(text)
+
+
+def _token_key(token: str) -> str:
+    return token.replace(".", "").casefold()
+
+
 def _has_word(text: str, word: str) -> bool:
     pattern = rf"(?<!\w){re.escape(word)}(?!\w)"
     return re.search(pattern, text, re.IGNORECASE) is not None
 
 
-def _edit_distance_at_most(left: str, right: str, limit: int) -> bool:
-    if abs(len(left) - len(right)) > limit:
-        return False
-    previous = list(range(len(right) + 1))
-    for left_index, left_char in enumerate(left, start=1):
-        current = [left_index]
-        for right_index, right_char in enumerate(right, start=1):
-            current.append(
-                min(
-                    current[-1] + 1,
-                    previous[right_index] + 1,
-                    previous[right_index - 1] + (left_char != right_char),
-                )
+def _damerau_levenshtein(left: str, right: str) -> int:
+    left_length = len(left)
+    right_length = len(right)
+    maximum_distance = left_length + right_length
+    distances = [
+        [0] * (right_length + 2)
+        for _ in range(left_length + 2)
+    ]
+    distances[0][0] = maximum_distance
+
+    for left_index in range(left_length + 1):
+        distances[left_index + 1][0] = maximum_distance
+        distances[left_index + 1][1] = left_index
+    for right_index in range(right_length + 1):
+        distances[0][right_index + 1] = maximum_distance
+        distances[1][right_index + 1] = right_index
+
+    last_seen = {}
+    for left_index in range(1, left_length + 1):
+        last_match_column = 0
+        for right_index in range(1, right_length + 1):
+            previous_row = last_seen.get(right[right_index - 1], 0)
+            previous_column = last_match_column
+            substitution_cost = 1
+            if left[left_index - 1] == right[right_index - 1]:
+                substitution_cost = 0
+                last_match_column = right_index
+
+            distances[left_index + 1][right_index + 1] = min(
+                distances[left_index][right_index] + substitution_cost,
+                distances[left_index + 1][right_index] + 1,
+                distances[left_index][right_index + 1] + 1,
+                distances[previous_row][previous_column]
+                + (left_index - previous_row - 1)
+                + 1
+                + (right_index - previous_column - 1),
             )
-        if min(current) > limit:
-            return False
-        previous = current
-    return previous[-1] <= limit
+        last_seen[left[left_index - 1]] = left_index
+
+    return distances[left_length + 1][right_length + 1]
 
 
 def _is_typo_fix(token: str, input_words: list[str]) -> bool:
-    candidate = token.casefold()
+    candidate = _token_key(token)
     if not candidate.isalpha():
         return False
     for input_word in input_words:
-        source = input_word.casefold()
+        source = _token_key(input_word)
         if not source.isalpha():
             continue
         shared_length = min(len(candidate), len(source))
@@ -127,18 +169,25 @@ def _is_typo_fix(token: str, input_words: list[str]) -> bool:
             limit = 1
         else:
             continue
-        if _edit_distance_at_most(candidate, source, limit):
+        if _damerau_levenshtein(candidate, source) <= limit:
             return True
     return False
 
 
-def _is_abbreviation_expansion(token: str, input_text: str) -> bool:
-    candidate = token.casefold()
+def _is_abbreviation_expansion(token: str, input_tokens: set[str]) -> bool:
+    candidate = _token_key(token)
     for abbreviation, expansion in ABBREVIATIONS.items():
-        if _has_word(input_text, abbreviation):
-            if candidate in {word.casefold() for word in _WORD_PATTERN.findall(expansion)}:
-                return True
+        if _token_key(abbreviation) not in input_tokens:
+            continue
+        expansion_tokens = {_token_key(word) for word in _tokens(expansion)}
+        if candidate in expansion_tokens:
+            return True
     return False
+
+
+def _first_word_is_exempt(token: str) -> bool:
+    word = _token_key(token)
+    return word in SAFE_WORDS or word.endswith(("ing", "ed"))
 
 
 def _needs_source_check(token: str) -> bool:
@@ -156,19 +205,30 @@ def _needs_source_check(token: str) -> bool:
     )
 
 
+def _skip_phone_candidate(candidate: str, input_numbers: set[str]) -> bool:
+    candidate = candidate.strip()
+    if _YEAR_RANGE_PATTERN.fullmatch(candidate) or _DECIMAL_PATTERN.fullmatch(
+        candidate
+    ):
+        return True
+    numbers = _NUMBER_PATTERN.findall(candidate)
+    return bool(numbers) and all(number in input_numbers for number in numbers)
+
+
 def verify_content(polished: PolishedContent, form: dict) -> dict[str, list[str]]:
     output = polished.model_dump(mode="python", exclude_none=True)
     problems: dict[str, list[str]] = {}
 
     for section in _SECTION_FIELDS:
-        output_text = _section_text(output.get(section, ""))
+        output_strings = _strings(output.get(section, ""))
+        output_text = "\n".join(output_strings)
         if not output_text:
             continue
         input_text = _section_text(form.get(section, ""))
         section_problems = []
         if not input_text.strip():
-            first_token = _WORD_PATTERN.search(output_text)
-            offending = first_token.group() if first_token else output_text.strip()
+            tokens = _tokens(output_text)
+            offending = tokens[0] if tokens else output_text.strip()
             problems[section] = [f"content without input: {offending}"]
             continue
 
@@ -177,11 +237,18 @@ def verify_content(polished: PolishedContent, form: dict) -> dict[str, list[str]
             if number not in input_numbers:
                 section_problems.append(f"number: {number}")
 
-        for unsupported in find_unsupported(
-            output_text,
-            {section: form.get(section, "")},
-        ):
-            section_problems.append(unsupported)
+        input_value = form.get(section, "")
+        for output_string in output_strings:
+            for line in output_string.splitlines() or [output_string]:
+                for unsupported in find_unsupported(
+                    line,
+                    {section: input_value},
+                ):
+                    if unsupported.startswith("phone:"):
+                        candidate = unsupported.partition(":")[2].strip()
+                        if _skip_phone_candidate(candidate, input_numbers):
+                            continue
+                    section_problems.append(unsupported)
 
         for banned_word in _BANNED_WORDS:
             if not _has_word(input_text, banned_word):
@@ -192,18 +259,34 @@ def verify_content(polished: PolishedContent, form: dict) -> dict[str, list[str]
                 ):
                     section_problems.append(f"banned word: {match.group()}")
 
-        input_words = _WORD_PATTERN.findall(input_text)
-        for token in _WORD_PATTERN.findall(output_text):
-            if not _needs_source_check(token):
-                continue
-            if (
-                _has_word(input_text, token)
-                or token.casefold() in SAFE_WORDS
-                or _is_typo_fix(token, input_words)
-                or _is_abbreviation_expansion(token, input_text)
-            ):
-                continue
-            section_problems.append(f"token: {token}")
+        input_words = _tokens(input_text)
+        input_tokens = {_token_key(token) for token in input_words}
+        for output_string in output_strings:
+            output_tokens = _tokens(output_string)
+            first_word_index = next(
+                (
+                    index
+                    for index, token in enumerate(output_tokens)
+                    if any(character.isalpha() for character in token)
+                ),
+                None,
+            )
+            for index, token in enumerate(output_tokens):
+                if (
+                    index == first_word_index
+                    and _first_word_is_exempt(token)
+                ):
+                    continue
+                if not _needs_source_check(token):
+                    continue
+                if (
+                    _token_key(token) in input_tokens
+                    or _token_key(token) in SAFE_WORDS
+                    or _is_typo_fix(token, input_words)
+                    or _is_abbreviation_expansion(token, input_tokens)
+                ):
+                    continue
+                section_problems.append(f"token: {token}")
 
         if section_problems:
             problems[section] = list(dict.fromkeys(section_problems))
