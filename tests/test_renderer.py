@@ -1,6 +1,6 @@
 import re
 
-from app.models import Contact, ResumeData
+from app.models import CertificationItem, Contact, ResumeData
 from app.renderer import render_resume_html
 from app.resume_builder import build_resume_from_form
 
@@ -66,6 +66,23 @@ def test_languages_render_as_one_line_and_contact_labels_are_blue():
     assert "<p>English, Spanish</p>" in html
     assert "<li>English</li>" not in html
     assert "color: #2563EB;" in html
+
+
+def test_certification_details_render_after_name_and_issuer():
+    html = render_resume_html(
+        ResumeData(
+            contact=Contact(full_name="Casey Example", email="casey@example.com"),
+            certifications=[
+                CertificationItem(
+                    name="Cloud Computing",
+                    issuer="NPTEL",
+                    details="12-week course",
+                )
+            ],
+        )
+    )
+
+    assert "Cloud Computing</strong> | NPTEL | 12-week course" in html
 
 
 def test_builder_preserves_unstructured_lines_without_guessing_fields():

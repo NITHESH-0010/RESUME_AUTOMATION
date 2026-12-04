@@ -34,6 +34,7 @@ class CertificationItem(BaseModel):
     name: str
     issuer: str | None = None
     year: str | None = None
+    details: str | None = None
 
 
 class ResumeData(BaseModel):

@@ -79,7 +79,7 @@ def _build_prompt(content: dict) -> str:
   "skills": ["string"],
   "projects": [{{"name": "string", "description": "string or null", "tools": ["string"]}}],
   "internships": [{{"role": "string or null", "company": "string or null", "duration": "string or null", "description": "string or null"}}],
-  "certifications": [{{"name": "string", "issuer": "string or null", "year": "string or null"}}],
+  "certifications": [{{"name": "string", "issuer": "string or null", "year": "string or null", "details": "string or null"}}],
   "achievements": ["string"],
   "languages": ["string"]
 }}
@@ -91,6 +91,7 @@ FORMAT RULES:
 - A certification hint such as "cloud computing and pythin in dsa in nptel" may become two items: "NPTEL – Cloud Computing" and "NPTEL – Python and Data Structures and Algorithms". Only use those details when supported by the input.
 - Split one input line into several items only when the text supports that split.
 - Keep each user's skills as their own items; add no skills.
+- Keep every fact the user typed (durations, years, grades, places) in a suitable field; never drop them and never add new ones.
 - Merge a project's supplied name, description, and tools into one or two short bullet-worthy, action-verb-led lines. Retain the supplied project name and use only supplied tools.
 - Write a one- or two-sentence career objective only from the entered objective.
 - If a section has no input, return it empty (empty string for career_objective; empty array for lists).

@@ -126,7 +126,7 @@
     <h2>Certifications</h2>
     <ul>
       {% for item in resume.certifications %}
-      <li><strong>{{ item.name }}</strong>{% if item.issuer %} | {{ item.issuer }}{% endif %}{% if item.year %} | {{ item.year }}{% endif %}</li>
+      <li><strong>{{ item.name }}</strong>{% if item.issuer %} | {{ item.issuer }}{% endif %}{% if item.details %} | {{ item.details }}{% endif %}{% if item.year %} | {{ item.year }}{% endif %}</li>
       {% endfor %}
     </ul>
   </section>

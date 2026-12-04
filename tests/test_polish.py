@@ -46,6 +46,7 @@ def test_polish_parses_json_and_sends_only_pruned_content(monkeypatch):
     prompt = captured["prompt"]
     assert '"career_objective": "software role"' in prompt
     assert '"skills": "python"' in prompt
+    assert "Keep every fact the user typed" in prompt
     for private_value in (
         "NITHESH p",
         "nithesh@example.com",
