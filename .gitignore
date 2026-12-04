@@ -8,6 +8,7 @@ __pycache__/
 .venv/
 venv/
 preview.html
+preview_polish.html
 
 # OS/editor cruft
 .DS_Store

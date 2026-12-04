@@ -51,6 +51,23 @@ def test_contact_links_use_short_labels_and_add_https_when_missing():
     assert "linkedin.com/in/casey</a>" not in html
 
 
+def test_languages_render_as_one_line_and_contact_labels_are_blue():
+    html = render_resume_html(
+        ResumeData(
+            contact=Contact(
+                full_name="Casey Example",
+                email="casey@example.com",
+                linkedin="linkedin.com/in/casey",
+            ),
+            languages=["English", "Spanish"],
+        )
+    )
+
+    assert "<p>English, Spanish</p>" in html
+    assert "<li>English</li>" not in html
+    assert "color: #2563EB;" in html
+
+
 def test_builder_preserves_unstructured_lines_without_guessing_fields():
     resume = build_resume_from_form(
         {

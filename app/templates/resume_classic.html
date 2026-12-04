@@ -29,7 +29,7 @@
     }
 
     a {
-      color: inherit;
+      color: #2563EB;
       text-decoration: none;
     }
 
@@ -146,11 +146,7 @@
   {% if resume.languages %}
   <section>
     <h2>Languages</h2>
-    <ul>
-      {% for item in resume.languages %}
-      <li>{{ item }}</li>
-      {% endfor %}
-    </ul>
+    <p>{{ resume.languages | join(", ") }}</p>
   </section>
   {% endif %}
 </body>
