@@ -59,8 +59,12 @@ def validate_and_normalize(body: dict) -> dict:
     if not EMAIL_PATTERN.match(email):
         raise ValidationError("Invalid email address format.")
 
+    mode = _clean(body.get("mode"))
+    if mode not in {"format", "polish"}:
+        mode = "polish"
+
     return {
-        "mode": _clean(body.get("mode")),
+        "mode": mode,
         "full_name": _clean(body.get("full_name")),
         "email": email,
         "phone": _clean(body.get("phone")),

@@ -2,6 +2,7 @@
 Runs the resume pipeline after the webhook has responded to the caller.
 """
 import asyncio
+import json
 import logging
 from io import BytesIO
 
@@ -9,8 +10,9 @@ from pypdf import PdfReader
 
 from app.config import settings
 from app.email_client import send_resume_email
-from app.gemini_client import generate_resume_html
 from app.pdf_client import html_to_pdf
+from app.renderer import render_resume_html
+from app.resume_service import build_resume
 from app.sheets_client import append_event, append_submission, update_submission
 from app.telegram_client import notify_admin
 
@@ -84,14 +86,24 @@ async def process_submission(data: dict) -> None:
     await _update_status(row_number, status="processing")
 
     try:
-        html = await generate_resume_html(data)
+        resume, info = await build_resume(
+            data,
+            mode=data.get("mode", "polish"),
+        )
+        logger.info("Resume build result for %s: %s", submission_id, info)
+        await _record_event(
+            submission_id,
+            "polish",
+            "fallback" if info.get("fallback") else "ok",
+            json.dumps(info, ensure_ascii=False),
+        )
+        html = render_resume_html(resume)
     except Exception:
-        logger.exception("Gemini generation failed for %s.", submission_id)
+        logger.exception("Resume construction failed for %s.", submission_id)
         await _fail_step(
-            row_number, submission_id, "gemini", "Resume generation failed"
+            row_number, submission_id, "resume", "Resume construction failed"
         )
         return
-    await _record_event(submission_id, "gemini", "ok", "Resume HTML generated")
 
     try:
         pdf_bytes = await html_to_pdf(html)
