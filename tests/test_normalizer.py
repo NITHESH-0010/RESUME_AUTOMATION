@@ -4,6 +4,7 @@ from app.normalizer import (
     normalize_text,
     split_list,
 )
+from app.resume_builder import build_resume_from_form
 
 
 def test_normalize_name_title_cases_uniform_words_only():
@@ -16,6 +17,9 @@ def test_fix_tech_terms_uses_canonical_casing_without_partial_matches():
         "Python JavaScript MySQL GitHub"
     )
     assert fix_tech_terms("pythonic sqlmodel") == "pythonic sqlmodel"
+    assert fix_tech_terms("btech mtech ai ml dsa nlp oop dbms cse") == (
+        "B.Tech M.Tech AI ML DSA NLP OOP DBMS CSE"
+    )
 
 
 def test_normalize_text_preserves_identifiers_and_collapses_other_whitespace():
@@ -42,3 +46,25 @@ def test_split_list_drops_empty_and_placeholder_items():
         "SQL",
         "Flask",
     ]
+
+
+def test_format_builder_normalizes_typed_section_lines_without_expanding_abbreviations():
+    resume = build_resume_from_form(
+        {
+            "full_name": "Casey Example",
+            "email": "casey@example.com",
+            "education": "btech ai and ds 2024-2028",
+            "projects": "resume maker - fastapi gemini google sheets telegram",
+            "internships": "fastapi intern at nptel",
+            "certifications": "nptel dsa course 12-week",
+            "achievements": "completed 2 projects",
+        }
+    )
+
+    assert resume.education[0].degree == "B.Tech AI and ds 2024-2028"
+    assert resume.projects[0].name == (
+        "Resume maker - FastAPI gemini Google Sheets Telegram"
+    )
+    assert resume.internships[0].role == "FastAPI intern at NPTEL"
+    assert resume.certifications[0].name == "NPTEL DSA course 12-week"
+    assert resume.achievements == ["Completed 2 projects"]

@@ -42,7 +42,7 @@ def build_resume_from_form(data: dict) -> ResumeData:
         contact=contact,
         career_objective=normalize_text(_form_text(data, "career_objective")),
         education=[
-            EducationItem(degree=line)
+            EducationItem(degree=normalize_text(line))
             for line in _nonempty_lines(_form_text(data, "education"))
         ],
         skills=[
@@ -50,11 +50,11 @@ def build_resume_from_form(data: dict) -> ResumeData:
             for item in split_list(_form_text(data, "skills"))
         ],
         projects=[
-            ProjectItem(name=line)
+            ProjectItem(name=normalize_text(line))
             for line in _nonempty_lines(_form_text(data, "projects"))
         ],
         internships=[
-            InternshipItem(role=line)
+            InternshipItem(role=normalize_text(line))
             for line in _nonempty_lines(_form_text(data, "internships"))
         ],
         certifications=[
