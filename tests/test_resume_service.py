@@ -1,9 +1,7 @@
 import asyncio
 import json
 
-from pydantic import ValidationError
-
-from app import resume_service
+from app import gemini_client, resume_service
 from app.models import Contact, ProjectItem
 from app.polish import PolishedContent
 
@@ -57,10 +55,10 @@ def test_only_failing_section_is_replaced_and_contact_stays_from_form(monkeypatc
 
 
 def test_invalid_json_falls_back_to_format_mode(monkeypatch):
-    async def invalid_json(_form):
-        return PolishedContent.model_validate_json("{")
+    async def invalid_json(_prompt):
+        return "{"
 
-    monkeypatch.setattr(resume_service, "polish_content", invalid_json)
+    monkeypatch.setattr(gemini_client, "generate_json_text", invalid_json)
 
     resume, info = asyncio.run(resume_service.build_resume(_form()))
 
@@ -70,10 +68,10 @@ def test_invalid_json_falls_back_to_format_mode(monkeypatch):
 
 
 def test_gemini_exception_falls_back_to_format_mode(monkeypatch):
-    async def fail(_form):
-        raise RuntimeError("Gemini unavailable")
+    async def fail(_prompt):
+        raise gemini_client.GeminiError("Gemini unavailable")
 
-    monkeypatch.setattr(resume_service, "polish_content", fail)
+    monkeypatch.setattr(gemini_client, "generate_json_text", fail)
 
     resume, info = asyncio.run(resume_service.build_resume(_form()))
 
@@ -94,16 +92,22 @@ def test_format_mode_does_not_call_gemini(monkeypatch):
     assert info == {"mode": "format", "fallback": False}
 
 
-def test_polished_output_cannot_replace_contact_fields():
-    payload = {
-        "career_objective": "",
-        "full_name": "Different Name",
-        "email": "other@example.com",
-    }
+def test_gemini_contact_fields_are_rejected_and_form_contact_is_kept(monkeypatch):
+    async def contact_injection(_prompt):
+        return json.dumps(
+            {
+                "career_objective": "",
+                "full_name": "Different Name",
+                "email": "other@example.com",
+                "phone": "999-999-9999",
+            }
+        )
 
-    try:
-        PolishedContent.model_validate_json(json.dumps(payload))
-    except ValidationError:
-        pass
-    else:
-        raise AssertionError("Unexpected contact keys must be rejected")
+    monkeypatch.setattr(gemini_client, "generate_json_text", contact_injection)
+
+    resume, info = asyncio.run(resume_service.build_resume(_form()))
+
+    assert resume.contact.full_name == "Nithesh P"
+    assert resume.contact.email == "nithesh@example.com"
+    assert resume.contact.phone == "+1 555 010 2020"
+    assert info["fallback"] is True
