@@ -55,7 +55,7 @@ _PROTECTED_PATTERN = re.compile(
     r"(?:\.[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?)+)"
     r"|(?P<domain>(?<![\w@])"
     r"(?:[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?\.)+[A-Z]{2,}"
-    r"(?:/[^\s<>]*)?)"
+    r"(?:[/?#][^\s<>]*)?)"
     r"|(?P<phone>(?<!\w)\+?\d[\d(). -]{4,}\d(?!\w))",
     re.IGNORECASE,
 )
@@ -87,7 +87,7 @@ def normalize_text(s: str) -> str:
 
     def protect(match: re.Match) -> str:
         value = match.group()
-        if match.lastgroup == "phone" and sum(char.isdigit() for char in value) < 7:
+        if match.lastgroup == "phone" and sum(char.isdigit() for char in value) < 6:
             return value
         token = f"\ue000{len(protected_values)}\ue001"
         protected_values.append((token, value))

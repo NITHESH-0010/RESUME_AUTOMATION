@@ -30,6 +30,12 @@ def test_normalize_text_preserves_identifiers_and_collapses_other_whitespace():
     )
 
 
+def test_normalize_text_preserves_bare_urls_with_query_parameters():
+    assert normalize_text("visit example.com?tool=python for python") == (
+        "Visit example.com?tool=python for Python"
+    )
+
+
 def test_split_list_drops_empty_and_placeholder_items():
     assert split_list("Python, n/a;  ;SQL\nnone | Flask | - | NIL") == [
         "Python",
