@@ -166,6 +166,11 @@ def verify_content(polished: PolishedContent, form: dict) -> dict[str, list[str]
             continue
         input_text = _section_text(form.get(section, ""))
         section_problems = []
+        if not input_text.strip():
+            first_token = _WORD_PATTERN.search(output_text)
+            offending = first_token.group() if first_token else output_text.strip()
+            problems[section] = [f"content without input: {offending}"]
+            continue
 
         input_numbers = set(_NUMBER_PATTERN.findall(input_text))
         for number in _NUMBER_PATTERN.findall(output_text):

@@ -60,3 +60,14 @@ def test_verifier_reports_problems_by_section():
     )
 
     assert problems == {"skills": ["token: Kubernetes"]}
+
+
+def test_verifier_rejects_output_for_an_empty_input_section():
+    polished = PolishedContent(
+        career_objective="",
+        achievements=["Completed a project"],
+    )
+
+    assert verify_content(polished, {}) == {
+        "achievements": ["content without input: Completed"]
+    }
