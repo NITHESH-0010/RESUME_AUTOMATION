@@ -120,14 +120,22 @@ Candidate Information:
     retry=retry_if_exception_type((httpx.HTTPError, GeminiError)),
     reraise=True,
 )
-async def _call_gemini(prompt: str, model: str | None = None) -> dict:
+async def _call_gemini(
+    prompt: str,
+    model: str | None = None,
+    *,
+    response_mime_type: str | None = None,
+) -> dict:
     if not settings.gemini_api_key:
         raise GeminiError("GEMINI_API_KEY is not set.")
 
     url = GEMINI_URL_TEMPLATE.format(model=model or settings.gemini_model)
+    generation_config = {"temperature": 0.2}
+    if response_mime_type:
+        generation_config["responseMimeType"] = response_mime_type
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2},
+        "generationConfig": generation_config,
     }
     headers = {
         "Content-Type": "application/json",
@@ -188,6 +196,40 @@ def _configured_models() -> list[str]:
         if model.strip()
     ]
     return models or ["gemini-2.5-flash"]
+
+
+def _extract_text(response: dict) -> str:
+    try:
+        text = response["candidates"][0]["content"]["parts"][0]["text"]
+    except (KeyError, IndexError, TypeError):
+        raise GeminiError(
+            f"Gemini API did not return valid text content: {str(response)[:500]}"
+        )
+    if not isinstance(text, str):
+        raise GeminiError("Gemini API returned non-text content.")
+    return text.strip()
+
+
+async def generate_json_text(prompt: str) -> str:
+    models = _configured_models()
+    for index, model in enumerate(models):
+        try:
+            response = await _call_gemini(
+                prompt,
+                model=model,
+                response_mime_type="application/json",
+            )
+        except (GeminiError, httpx.HTTPError):
+            if index == len(models) - 1:
+                raise
+            logger.warning(
+                "Gemini JSON request failed with model %s; trying %s.",
+                model,
+                models[index + 1],
+            )
+            continue
+        return _extract_text(response)
+    raise GeminiError("Gemini did not return a JSON response.")
 
 
 def _collect_strings(value) -> list[str]:
