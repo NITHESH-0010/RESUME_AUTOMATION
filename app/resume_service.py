@@ -43,6 +43,11 @@ async def build_resume(
     sections_replaced = []
     for section in _CONTENT_SECTIONS:
         if section in problems:
+            logger.info(
+                "Verifier replaced section %s with raw input; flagged: %s",
+                section,
+                ", ".join(problems[section]),
+            )
             sections_replaced.append(section)
         else:
             setattr(resume, section, getattr(polished, section))
