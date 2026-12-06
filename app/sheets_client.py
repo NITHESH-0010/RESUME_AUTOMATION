@@ -10,49 +10,19 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
 from app.config import settings
+from app.sheet_schema import (
+    EVENTS_HEADERS,
+    FORM_FIELDS,
+    RESUME_DATA_FIELDS,
+    SHEET_HEADERS,
+    SUBMISSIONS_HEADERS,
+)
 
 logger = logging.getLogger("resume_automation.sheets")
 
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
-
-SUBMISSIONS_HEADERS = [
-    "submission_id",
-    "submitted_at",
-    "mode",
-    "status",
-    "failed_step",
-    "model_used",
-    "full_name",
-    "email",
-    "phone",
-    "linkedin",
-    "github",
-    "portfolio",
-    "form_json",
-]
-EVENTS_HEADERS = ["submission_id", "timestamp", "step", "result", "detail"]
-SHEET_HEADERS = {
-    "Submissions": SUBMISSIONS_HEADERS,
-    "Events": EVENTS_HEADERS,
-}
-
-RESUME_DATA_FIELDS = (
-    "mode",
-    "full_name",
-    "email",
-    "phone",
-    "linkedin",
-    "github",
-    "portfolio",
-    "career_objective",
-    "education",
-    "skills",
-    "projects",
-    "certifications",
-    "internships",
-    "achievements",
-    "languages",
-)
+MAX_CELL_CHARS = 45000
+TRUNCATION_SUFFIX = "...[truncated]"
 
 
 class SheetsError(RuntimeError):
@@ -93,25 +63,89 @@ def _column_name(column_number: int) -> str:
     return name
 
 
-def _read_headers(
-    service: Any, sheet_name: str, expected_headers: list[str]
-) -> tuple[list[str], dict[str, int]]:
+def _truncate_cell(value: Any) -> str:
+    text = "" if value is None else str(value)
+    if len(text) <= MAX_CELL_CHARS:
+        return text
+    return text[:MAX_CELL_CHARS] + TRUNCATION_SUFFIX
+
+
+def _fetch_row1_headers(
+    service: Any, spreadsheet_id: str, sheet_name: str
+) -> list[str]:
     response = (
         service.spreadsheets()
         .values()
         .get(
-            spreadsheetId=settings.google_sheet_id,
+            spreadsheetId=spreadsheet_id,
             range=_sheet_range(sheet_name, "1:1"),
         )
         .execute()
     )
     raw_headers = response.get("values", [[]])
     headers = [str(header).strip() for header in raw_headers[0]] if raw_headers else []
+    while headers and not headers[-1]:
+        headers.pop()
+    return headers
+
+
+def _read_headers(
+    service: Any, sheet_name: str, expected_headers: list[str]
+) -> tuple[list[str], dict[str, int]]:
+    headers = _fetch_row1_headers(service, settings.google_sheet_id, sheet_name)
     header_map = {header: index + 1 for index, header in enumerate(headers) if header}
     missing = [header for header in expected_headers if header not in header_map]
     if missing:
         raise MissingHeadersError(sheet_name, missing)
     return headers, header_map
+
+
+def ensure_headers_sync(
+    service: Any,
+    spreadsheet_id: str,
+    sheet_name: str,
+    expected_headers: list[str],
+) -> tuple[list[str], dict[str, int], list[str], bool]:
+    """Ensure row 1 has all expected headers without reordering existing columns."""
+    headers = _fetch_row1_headers(service, spreadsheet_id, sheet_name)
+    was_empty = not headers
+    added: list[str] = []
+
+    if was_empty:
+        end_column = _column_name(len(expected_headers))
+        (
+            service.spreadsheets()
+            .values()
+            .update(
+                spreadsheetId=spreadsheet_id,
+                range=_sheet_range(sheet_name, f"A1:{end_column}1"),
+                valueInputOption="RAW",
+                body={"values": [list(expected_headers)]},
+            )
+            .execute()
+        )
+        headers = list(expected_headers)
+    else:
+        existing_set = {header for header in headers if header}
+        added = [header for header in expected_headers if header not in existing_set]
+        if added:
+            start_column = _column_name(len(headers) + 1)
+            end_column = _column_name(len(headers) + len(added))
+            (
+                service.spreadsheets()
+                .values()
+                .update(
+                    spreadsheetId=spreadsheet_id,
+                    range=_sheet_range(sheet_name, f"{start_column}1:{end_column}1"),
+                    valueInputOption="RAW",
+                    body={"values": [added]},
+                )
+                .execute()
+            )
+            headers = headers + added
+
+    header_map = {header: index + 1 for index, header in enumerate(headers) if header}
+    return headers, header_map, added, was_empty
 
 
 def _serialize_resume_data(data: dict) -> str:
@@ -124,8 +158,10 @@ def _serialize_resume_data(data: dict) -> str:
 def _append_row_sync(
     service: Any, sheet_name: str, expected_headers: list[str], values: dict
 ) -> int:
-    headers, _ = _read_headers(service, sheet_name, expected_headers)
-    row = [values.get(header, "") for header in headers]
+    headers, _, _, _ = ensure_headers_sync(
+        service, settings.google_sheet_id, sheet_name, expected_headers
+    )
+    row = [_truncate_cell(values.get(header, "")) for header in headers]
     end_column = _column_name(len(headers))
     response = (
         service.spreadsheets()
@@ -156,14 +192,10 @@ def _append_submission_sync(service: Any, data: dict) -> int:
         "status": "received",
         "failed_step": "",
         "model_used": "",
-        "full_name": data.get("full_name", ""),
-        "email": data.get("email", ""),
-        "phone": data.get("phone", ""),
-        "linkedin": data.get("linkedin", ""),
-        "github": data.get("github", ""),
-        "portfolio": data.get("portfolio", ""),
         "form_json": _serialize_resume_data(data),
     }
+    for field in FORM_FIELDS:
+        values[field] = data.get(field, "")
     return _append_row_sync(
         service, "Submissions", SUBMISSIONS_HEADERS, values
     )
@@ -177,13 +209,15 @@ def _update_submission_sync(
     failed_step: str,
     model_used: str,
 ) -> None:
-    _, header_map = _read_headers(service, "Submissions", SUBMISSIONS_HEADERS)
+    _, header_map, _, _ = ensure_headers_sync(
+        service, settings.google_sheet_id, "Submissions", SUBMISSIONS_HEADERS
+    )
     updates = [
         {
             "range": _sheet_range(
                 "Submissions", f"{_column_name(header_map[field])}{row_number}"
             ),
-            "values": [[value]],
+            "values": [[_truncate_cell(value)]],
         }
         for field, value in (
             ("status", status),
