@@ -2,12 +2,13 @@
 import logging
 
 from app.config import settings
-from app.sheets_client import SHEET_HEADERS, build_sheets_service
+from app.sheet_schema import SHEET_HEADERS
+from app.sheets_client import build_sheets_service, ensure_headers_sync
 
 logger = logging.getLogger("resume_automation.sheets_init")
 
 
-def initialize_sheet_tabs(service, spreadsheet_id: str) -> None:
+def initialize_sheet_tabs(service, spreadsheet_id: str) -> list[str]:
     spreadsheet = (
         service.spreadsheets()
         .get(
@@ -24,6 +25,7 @@ def initialize_sheet_tabs(service, spreadsheet_id: str) -> None:
     missing_titles = [
         title for title in SHEET_HEADERS if title not in existing_sheets
     ]
+    created_titles = set(missing_titles)
     if missing_titles:
         service.spreadsheets().batchUpdate(
             spreadsheetId=spreadsheet_id,
@@ -48,13 +50,22 @@ def initialize_sheet_tabs(service, spreadsheet_id: str) -> None:
         }
 
     formatting_requests = []
+    status_lines: list[str] = []
     for title, headers in SHEET_HEADERS.items():
-        service.spreadsheets().values().update(
-            spreadsheetId=spreadsheet_id,
-            range=f"'{title}'!A1:{chr(64 + len(headers))}1",
-            valueInputOption="RAW",
-            body={"values": [headers]},
-        ).execute()
+        _, _, added, was_empty = ensure_headers_sync(
+            service, spreadsheet_id, title, headers
+        )
+        if title in created_titles:
+            line = f"{title}: created"
+        elif was_empty:
+            line = f"{title}: headers written"
+        elif added:
+            line = f"{title}: headers added: {', '.join(added)}"
+        else:
+            line = f"{title}: already OK"
+        status_lines.append(line)
+        print(line)
+
         sheet_id = existing_sheets[title]
         formatting_requests.extend(
             [
@@ -89,6 +100,7 @@ def initialize_sheet_tabs(service, spreadsheet_id: str) -> None:
         spreadsheetId=spreadsheet_id,
         body={"requests": formatting_requests},
     ).execute()
+    return status_lines
 
 
 def main() -> None:
