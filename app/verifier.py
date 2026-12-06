@@ -1,7 +1,41 @@
 import re
 
 from app.gemini_client import find_unsupported
-from app.polish import ABBREVIATIONS, PolishedContent
+from app.polish import ABBREVIATIONS as POLISH_ABBREVIATIONS, PolishedContent
+
+ABBREVIATIONS = {
+    **POLISH_ABBREVIATIONS,
+    "ds": "Data Science, Data Structures",
+    "aids": "Artificial Intelligence and Data Science",
+    "aiml": "Artificial Intelligence and Machine Learning",
+    "ece": "Electronics and Communication Engineering",
+    "eee": "Electrical and Electronics Engineering",
+    "bca": "Bachelor of Computer Applications",
+    "mca": "Master of Computer Applications",
+    "mba": "Master of Business Administration",
+    "bsc": "Bachelor of Science",
+    "msc": "Master of Science",
+}
+
+WORD_FAMILY_SUFFIXES = frozenset(
+    {
+        "ship",
+        "ment",
+        "ing",
+        "ed",
+        "er",
+        "ers",
+        "s",
+        "es",
+        "ion",
+        "ation",
+        "al",
+        "ly",
+        "ive",
+        "or",
+    }
+)
+MIN_WORD_FAMILY_ROOT_LEN = 4
 
 SAFE_WORDS = frozenset(
     {
@@ -174,6 +208,26 @@ def _is_typo_fix(token: str, input_words: list[str]) -> bool:
     return False
 
 
+def _is_word_family_match(token: str, input_words: list[str]) -> bool:
+    candidate = _token_key(token)
+    if not candidate.isalpha():
+        return False
+    for input_word in input_words:
+        source = _token_key(input_word)
+        if not source.isalpha() or candidate == source:
+            continue
+        shorter, longer = (
+            (candidate, source)
+            if len(candidate) <= len(source)
+            else (source, candidate)
+        )
+        if len(shorter) < MIN_WORD_FAMILY_ROOT_LEN:
+            continue
+        if longer.startswith(shorter) and longer[len(shorter):] in WORD_FAMILY_SUFFIXES:
+            return True
+    return False
+
+
 def _is_abbreviation_expansion(token: str, input_tokens: set[str]) -> bool:
     candidate = _token_key(token)
     for abbreviation, expansion in ABBREVIATIONS.items():
@@ -283,6 +337,7 @@ def verify_content(polished: PolishedContent, form: dict) -> dict[str, list[str]
                     _token_key(token) in input_tokens
                     or _token_key(token) in SAFE_WORDS
                     or _is_typo_fix(token, input_words)
+                    or _is_word_family_match(token, input_words)
                     or _is_abbreviation_expansion(token, input_tokens)
                 ):
                     continue
