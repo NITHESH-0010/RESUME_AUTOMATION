@@ -20,7 +20,11 @@ def _form():
     }
 
 
-def test_only_failing_section_is_replaced_and_contact_stays_from_form(monkeypatch):
+def test_only_failing_section_is_replaced_and_contact_stays_from_form(
+    monkeypatch, caplog
+):
+    caplog.set_level("INFO", logger="resume_automation.resume_service")
+
     async def polish(_form):
         return PolishedContent(
             career_objective="Software role",
@@ -52,6 +56,8 @@ def test_only_failing_section_is_replaced_and_contact_stays_from_form(monkeypatc
     assert info["fallback"] is False
     assert info["sections_replaced"] == ["projects"]
     assert info["problems"]["projects"]
+    assert "Verifier replaced section projects" in caplog.text
+    assert "token: Acme" in caplog.text
 
 
 def test_invalid_json_falls_back_to_format_mode(monkeypatch):

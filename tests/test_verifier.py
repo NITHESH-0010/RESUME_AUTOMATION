@@ -1,6 +1,6 @@
-from app.models import EducationItem, ProjectItem
+from app.models import EducationItem, InternshipItem, ProjectItem
 from app.polish import PolishedContent
-from app.verifier import verify_content
+from app.verifier import ABBREVIATIONS, verify_content
 
 
 def test_verifier_flags_invented_numbers_urls_companies_and_banned_words():
@@ -144,3 +144,142 @@ def test_verifier_rejects_output_for_an_empty_input_section():
     assert verify_content(polished, {}) == {
         "achievements": ["content without input: Completed"]
     }
+
+
+def test_verifier_accepts_intern_stem_and_whitelisted_word_families():
+    polished = PolishedContent(
+        career_objective="",
+        internships=[InternshipItem(role="Web Development Intern")],
+        projects=[
+            ProjectItem(
+                name="Builder",
+                description="Development and Building of tool",
+            )
+        ],
+    )
+
+    assert (
+        verify_content(
+            polished,
+            {
+                "internships": "web development internship",
+                "projects": "Builder develop build",
+            },
+        )
+        == {}
+    )
+
+
+def test_verifier_rejects_javascript_from_java_and_short_roots():
+    polished = PolishedContent(
+        career_objective="",
+        skills=["JavaScript", "React", "Native"],
+        projects=[ProjectItem(name="Action")],
+    )
+
+    problems = verify_content(
+        polished,
+        {
+            "skills": "java, react",
+            "projects": "act",
+        },
+    )
+
+    assert problems["skills"] == ["token: JavaScript", "token: Native"]
+    assert problems["projects"] == ["token: Action"]
+
+
+def test_verifier_rejects_new_number_after_typed_skill():
+    polished = PolishedContent(career_objective="", skills=["Python 3"])
+
+    assert verify_content(polished, {"skills": "python"}) == {
+        "skills": ["number: 3"]
+    }
+
+
+def test_verifier_accepts_ai_and_ds_abbreviation_variants():
+    polished = PolishedContent(
+        career_objective="",
+        education=[
+            EducationItem(
+                degree=(
+                    "Bachelor of Technology in Artificial Intelligence "
+                    "and Data Science"
+                )
+            )
+        ],
+    )
+
+    for typed in (
+        "btech ai & ds",
+        "btech ai&ds",
+        "btech aids",
+        "btech ai/ds",
+        "btech ai-ds",
+        "B.Tech AI and DS",
+    ):
+        assert verify_content(polished, {"education": typed}) == {}
+
+    assert (
+        verify_content(
+            PolishedContent(career_objective="", skills=["Data Structures"]),
+            {"skills": "ds"},
+        )
+        == {}
+    )
+
+
+def test_verifier_flags_untyped_college_tool_and_banned_word():
+    polished = PolishedContent(
+        career_objective="",
+        education=[
+            EducationItem(
+                degree="B.Tech in Artificial Intelligence and Data Science",
+                institution="Stanford University",
+            )
+        ],
+        skills=["Python", "TensorFlow"],
+        projects=[
+            ProjectItem(name="App", description="Built scalable pipeline")
+        ],
+    )
+
+    problems = verify_content(
+        polished,
+        {
+            "education": "btech ai & ds",
+            "skills": "python",
+            "projects": "Built App pipeline",
+        },
+    )
+
+    assert "token: Stanford" in problems["education"]
+    assert "token: University" in problems["education"]
+    assert problems["skills"] == ["token: TensorFlow"]
+    assert problems["projects"] == ["banned word: scalable"]
+
+
+def test_abbreviations_include_expected_keys_without_ambiguous_words():
+    expected = {
+        "ai",
+        "ml",
+        "ds",
+        "aids",
+        "aiml",
+        "cse",
+        "ece",
+        "eee",
+        "bca",
+        "mca",
+        "mba",
+        "bsc",
+        "msc",
+        "btech",
+        "mtech",
+        "dsa",
+        "oop",
+        "dbms",
+    }
+    assert expected.issubset(set(ABBREVIATIONS))
+    assert "be" not in ABBREVIATIONS
+    assert "it" not in ABBREVIATIONS
