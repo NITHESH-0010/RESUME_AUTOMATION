@@ -85,7 +85,7 @@ def _build_prompt(content: dict) -> str:
 }}
 
 FORMAT RULES:
-- Use only facts present in the input. Fix spelling and casing. Understand short hint-style input and rewrite it as a proper professional line.
+- Use only facts present in the input. Fix spelling and casing. Expand only standard abbreviations listed above. Understand short hint-style input and rewrite it cleanly without adding new facts.
 - Expand only these standard abbreviations:
 {abbreviation_lines}
 - A certification hint such as "cloud computing and pythin in dsa in nptel" may become two items: "NPTEL – Cloud Computing" and "NPTEL – Python and Data Structures and Algorithms". Only use those details when supported by the input.
@@ -93,6 +93,8 @@ FORMAT RULES:
 - Keep each user's skills as their own items; add no skills.
 - Keep every fact the user typed (durations, years, grades, places) in a suitable field; never drop them and never add new ones.
 - Merge a project's supplied name, description, and tools into one or two short bullet-worthy, action-verb-led lines. Retain the supplied project name and use only supplied tools.
+- Descriptions (for projects and internships) must describe ONLY what the typed words say. If only a name/title (plus optional tools) is typed with no description, return null or "" for description; NEVER restate the name/title as a sentence (such as "Developed <name>.").
+- NEVER add purpose or outcome clauses ("to ...", "that ...", "for ...", "which ...") unless those exact facts were typed.
 - Write a one- or two-sentence career objective only from the entered objective.
 - If a section has no input, return it empty (empty string for career_objective; empty array for lists).
 - Do not output contact fields or any other keys.
