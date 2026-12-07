@@ -8,6 +8,7 @@ import logging
 import httpx
 
 from app.config import settings
+from app.log_safety import redact_secrets
 
 logger = logging.getLogger("resume_automation.telegram")
 
@@ -37,8 +38,16 @@ async def notify_admin(data: dict, message: str | None = None) -> None:
     url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
 
     async with httpx.AsyncClient(timeout=10.0) as client:
-        response = await client.post(
-            url, json={"chat_id": settings.telegram_chat_id, "text": text}
-        )
+        try:
+            response = await client.post(
+                url, json={"chat_id": settings.telegram_chat_id, "text": text}
+            )
+        except httpx.HTTPError as exc:
+            raise TelegramError(
+                f"Telegram request failed ({type(exc).__name__})."
+            ) from None
         if response.status_code >= 400:
-            raise TelegramError(f"Telegram error {response.status_code}: {response.text[:300]}")
+            safe_detail = redact_secrets(response.text[:300])
+            raise TelegramError(
+                f"Telegram error {response.status_code}: {safe_detail}"
+            )
