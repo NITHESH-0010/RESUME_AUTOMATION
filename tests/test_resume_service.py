@@ -2,8 +2,9 @@ import asyncio
 import json
 
 from app import gemini_client, resume_service
-from app.models import Contact, ProjectItem
+from app.models import Contact, InternshipItem, ProjectItem
 from app.polish import PolishedContent
+from app.renderer import render_resume_html
 
 
 def _form():
@@ -31,7 +32,7 @@ def test_only_failing_section_is_replaced_and_contact_stays_from_form(
             skills=["Python", "HTML"],
             projects=[
                 ProjectItem(
-                    name="Library app",
+                    name="Library app at Acme",
                     description="Built Acme product in 2030",
                 )
             ],
@@ -117,3 +118,87 @@ def test_gemini_contact_fields_are_rejected_and_form_contact_is_kept(monkeypatch
     assert resume.contact.email == "nithesh@example.com"
     assert resume.contact.phone == "+1 555 010 2020"
     assert info["fallback"] is True
+
+
+def test_name_only_project_and_internship_render_without_description(monkeypatch):
+    async def polish(_form):
+        return PolishedContent(
+            career_objective="",
+            projects=[
+                ProjectItem(
+                    name="Resume Automation",
+                    description="Developed resume automation.",
+                ),
+                ProjectItem(
+                    name="Resume Maker",
+                    tools=["FastAPI", "Gemini"],
+                    description="Developed a resume maker using FastAPI to send resumes by email.",
+                ),
+            ],
+            internships=[
+                InternshipItem(
+                    role="Web Development Intern",
+                    description="Assisted in web development.",
+                )
+            ],
+        )
+
+    monkeypatch.setattr(resume_service, "polish_content", polish)
+    form = {
+        "full_name": "Nithesh P",
+        "email": "demo@example.com",
+        "projects": "resume automation\nresume maker - fastapi gemini",
+        "internships": "web development internship",
+    }
+
+    resume, info = asyncio.run(resume_service.build_resume(form))
+    html = render_resume_html(resume)
+
+    assert resume.projects[0].description is None
+    assert resume.projects[1].description is None
+    assert resume.projects[1].tools == ["FastAPI", "Gemini"]
+    assert resume.internships[0].description is None
+    assert info["sections_replaced"] == []
+    assert "Developed resume automation" not in html
+    assert "send resumes by email" not in html
+    assert "Assisted in web development" not in html
+    assert "<strong>Resume Automation</strong>" in html
+    assert "<strong>Web Development Intern</strong>" in html
+
+
+def test_item_level_fallback_replaces_only_failing_project(monkeypatch):
+    async def polish(_form):
+        return PolishedContent(
+            career_objective="",
+            projects=[
+                ProjectItem(
+                    name="Resume Maker",
+                    description="Developed a resume maker to send resumes by email.",
+                ),
+                ProjectItem(
+                    name="Shop Website",
+                    tools=["React"],
+                    description="Built a website for a shop using React.",
+                ),
+            ],
+        )
+
+    monkeypatch.setattr(resume_service, "polish_content", polish)
+    form = {
+        "full_name": "Nithesh P",
+        "email": "demo@example.com",
+        "projects": (
+            "resume maker - builds resume\n"
+            "made a website for shop using react"
+        ),
+    }
+
+    resume, info = asyncio.run(resume_service.build_resume(form))
+
+    assert resume.projects[0].name == "Resume maker - builds resume"
+    assert resume.projects[0].description is None
+    assert resume.projects[1].name == "Shop Website"
+    assert resume.projects[1].description == "Built a website for a shop using React."
+    assert info["sections_replaced"] == ["projects"]
+    assert "word: send" in info["problems"]["projects"]
+    assert "word: email" in info["problems"]["projects"]

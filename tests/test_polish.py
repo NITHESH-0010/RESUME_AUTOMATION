@@ -47,6 +47,8 @@ def test_polish_parses_json_and_sends_only_pruned_content(monkeypatch):
     assert '"career_objective": "software role"' in prompt
     assert '"skills": "python"' in prompt
     assert "Keep every fact the user typed" in prompt
+    assert "NEVER restate the name/title as a sentence" in prompt
+    assert "NEVER add purpose or outcome clauses" in prompt
     for private_value in (
         "NITHESH p",
         "nithesh@example.com",

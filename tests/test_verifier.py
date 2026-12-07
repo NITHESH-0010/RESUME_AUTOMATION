@@ -1,6 +1,10 @@
 from app.models import EducationItem, InternshipItem, ProjectItem
 from app.polish import PolishedContent
-from app.verifier import ABBREVIATIONS, verify_content
+from app.verifier import (
+    ABBREVIATIONS,
+    strip_filler_descriptions,
+    verify_content,
+)
 
 
 def test_verifier_flags_invented_numbers_urls_companies_and_banned_words():
@@ -163,7 +167,7 @@ def test_verifier_accepts_intern_stem_and_whitelisted_word_families():
             polished,
             {
                 "internships": "web development internship",
-                "projects": "Builder develop build",
+                "projects": "Builder develop build tool",
             },
         )
         == {}
@@ -283,3 +287,106 @@ def test_abbreviations_include_expected_keys_without_ambiguous_words():
     assert expected.issubset(set(ABBREVIATIONS))
     assert "be" not in ABBREVIATIONS
     assert "it" not in ABBREVIATIONS
+
+
+def test_strip_filler_drops_name_only_and_restated_project_descriptions():
+    polished = PolishedContent(
+        career_objective="",
+        projects=[
+            ProjectItem(
+                name="Resume Automation",
+                description="Developed resume automation.",
+            ),
+            ProjectItem(
+                name="Resume Maker",
+                tools=["FastAPI", "Gemini", "Google Sheets", "Telegram"],
+                description="Developed a resume maker using FastAPI to send resumes by email.",
+            ),
+        ],
+        internships=[
+            InternshipItem(
+                role="Web Development Intern",
+                description="Worked as a web development intern.",
+            )
+        ],
+    )
+    form = {
+        "projects": (
+            "resume automation\n"
+            "resume maker - fastapi gemini google sheets telegram"
+        ),
+        "internships": "web development internship",
+    }
+
+    cleaned = strip_filler_descriptions(polished, form)
+
+    assert cleaned.projects[0].description is None
+    assert cleaned.projects[1].description is None
+    assert cleaned.projects[1].tools == ["FastAPI", "Gemini", "Google Sheets", "Telegram"]
+    assert cleaned.internships[0].description is None
+
+
+def test_verifier_flags_invented_lowercase_content_words():
+    polished = PolishedContent(
+        career_objective="",
+        projects=[
+            ProjectItem(
+                name="Resume Maker",
+                tools=["FastAPI", "Gemini", "Google Sheets", "Telegram"],
+                description="Developed a resume maker using FastAPI to send resumes by email",
+            )
+        ],
+    )
+
+    problems = verify_content(
+        polished,
+        {"projects": "resume maker - fastapi gemini google sheets telegram"},
+    )
+
+    assert "projects" in problems
+    assert "word: send" in problems["projects"]
+    assert "word: email" in problems["projects"]
+
+
+def test_verifier_allows_tidy_rewording_of_typed_description():
+    polished = PolishedContent(
+        career_objective="",
+        projects=[
+            ProjectItem(
+                name="Shop Website",
+                tools=["React"],
+                description="Built a website for a shop using React.",
+            )
+        ],
+    )
+    form = {"projects": "made a website for shop using react"}
+
+    cleaned = strip_filler_descriptions(polished, form)
+    assert cleaned.projects[0].description == "Built a website for a shop using React."
+    assert verify_content(cleaned, form) == {}
+
+
+def test_verifier_accepts_lowercase_word_only_when_typed():
+    polished = PolishedContent(
+        career_objective="",
+        projects=[
+            ProjectItem(
+                name="College App",
+                description="Built attendance tracker",
+            )
+        ],
+    )
+
+    missing_problems = verify_content(
+        polished,
+        {"projects": "College App - built tracker"},
+    )
+    assert "word: attendance" in missing_problems["projects"]
+
+    assert (
+        verify_content(
+            polished,
+            {"projects": "College App - built attendance tracker"},
+        )
+        == {}
+    )
