@@ -37,6 +37,17 @@ SAMPLES = {
         "career_objective": "seeking opportunities",
         "languages": "native-tamil\nprofessional english",
     },
+    "project_demo": {
+        "full_name": "nithesh p",
+        "email": "demo@example.com",
+        "education": "btech ai & ds",
+        "skills": "python,r,c,c++",
+        "projects": (
+            "resume maker - fastapi gemini google sheets telegram\n"
+            "number plate recognition"
+        ),
+        "internships": "web development internship",
+    },
 }
 
 
